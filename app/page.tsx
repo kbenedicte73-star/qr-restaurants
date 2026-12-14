@@ -2,9 +2,15 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 export default function Home() {
   const [restaurant, setRestaurant] = useState("Mon Restaurant");
+  const router = useRouter();
+
+  function decouvrirPlateforme() {
+    router.push("/connexion");
+  }
 
   return (
     <main className="min-h-screen bg-orange-50">
@@ -42,7 +48,10 @@ export default function Home() {
             placeholder="Entrez le nom du restaurant"
           />
 
-          <button className="w-full bg-orange-600 hover:bg-orange-700 text-white font-semibold rounded-lg py-3">
+          <button
+            onClick={decouvrirPlateforme}
+            className="w-full bg-orange-600 hover:bg-orange-700 text-white font-semibold rounded-lg py-3"
+          >
             Découvrir la plateforme
           </button>
         </div>
