@@ -76,7 +76,7 @@ export default function Dashboard() {
           <p className="mt-4 text-red-600">{message}</p>
         )}
 
-        <div className="grid md:grid-cols-3 gap-5 mt-8">
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5 mt-8">
 
           <button
             onClick={() => router.push("/dashboard/menu")}
@@ -101,6 +101,19 @@ export default function Dashboard() {
             </p>
             <p className="text-orange-600 font-semibold mt-4">
               Ouvrir les commandes →
+            </p>
+          </button>
+
+          <button
+            onClick={() => router.push("/dashboard/tables")}
+            className="text-left bg-white rounded-xl shadow p-6 hover:shadow-lg hover:border-orange-500 border-2 border-transparent transition cursor-pointer"
+          >
+            <h3 className="font-bold text-gray-800">Mes tables</h3>
+            <p className="text-gray-500 mt-2">
+              Définissez le nombre de tables et gérez-les.
+            </p>
+            <p className="text-orange-600 font-semibold mt-4">
+              Gérer mes tables →
             </p>
           </button>
 
