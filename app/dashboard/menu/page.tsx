@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -50,38 +51,39 @@ export default function MenuPage() {
 
   const [articles, setArticles] = useState<Article[]>([]);
   const [categories, setCategories] = useState<Categorie[]>([]);
+  const [chargement, setChargement] = useState(true);
+  const [message, setMessage] = useState("");
+  const [restaurantId, setRestaurantId] = useState("");
+
+  const [articleEnCours, setArticleEnCours] = useState("");
   const [nom, setNom] = useState("");
   const [categorie, setCategorie] = useState("");
   const [prix, setPrix] = useState("");
   const [description, setDescription] = useState("");
-  const [message, setMessage] = useState("");
-  const [chargement, setChargement] = useState(true);
-  const [enregistrement, setEnregistrement] = useState(false);
-  const [restaurantId, setRestaurantId] = useState("");
-  const [articleEnCours, setArticleEnCours] = useState("");
-
+  const [imageActuelle, setImageActuelle] = useState("");
   const [fichierImage, setFichierImage] = useState<File | null>(null);
   const [apercu, setApercu] = useState("");
-  const [imageActuelle, setImageActuelle] = useState("");
   const [retirerImage, setRetirerImage] = useState(false);
   const [cleFichier, setCleFichier] = useState(0);
+  const [enregistrement, setEnregistrement] = useState(false);
 
   useEffect(() => {
     async function chargerMenu() {
-      const { data: { user }, error: erreurUtilisateur } =
-        await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: erreurUtilisateur,
+      } = await supabase.auth.getUser();
 
       if (erreurUtilisateur || !user) {
         router.replace("/connexion");
         return;
       }
 
-      const { data: restaurant, error: erreurRestaurant } =
-        await supabase
-          .from("restaurants")
-          .select("id")
-          .eq("owner_id", user.id)
-          .maybeSingle();
+      const { data: restaurant, error: erreurRestaurant } = await supabase
+        .from("restaurants")
+        .select("id")
+        .eq("owner_id", user.id)
+        .maybeSingle();
 
       if (erreurRestaurant || !restaurant) {
         setMessage("Impossible de retrouver votre restaurant.");
@@ -105,13 +107,6 @@ export default function MenuPage() {
       }
 
       setCategories(categoriesRecues || []);
-
-      if (categoriesRecues && categoriesRecues.length > 0) {
-        const categoriePlat = categoriesRecues.find(
-          (cat) => cat.name.toLowerCase() === "plat"
-        );
-        setCategorie(categoriePlat?.id || categoriesRecues[0].id);
-      }
 
       const { data: articlesRecus, error: erreurArticles } =
         await supabase
@@ -149,16 +144,37 @@ export default function MenuPage() {
   }, [router]);
 
   function viderFormulaire() {
+    if (apercu.startsWith("blob:")) {
+      URL.revokeObjectURL(apercu);
+    }
+
+    setArticleEnCours("");
     setNom("");
+    setCategorie("");
     setPrix("");
     setDescription("");
-    setArticleEnCours("");
-    setMessage("");
+    setImageActuelle("");
     setFichierImage(null);
     setApercu("");
-    setImageActuelle("");
     setRetirerImage(false);
     setCleFichier((valeur) => valeur + 1);
+    setMessage("");
+  }
+
+  function preparerModification(article: Article) {
+    setArticleEnCours(article.id);
+    setNom(article.nom);
+    setCategorie(article.categorieId);
+    setPrix(String(article.prix));
+    setDescription(article.description);
+    setImageActuelle(article.imageUrl);
+    setApercu(article.imageUrl);
+    setFichierImage(null);
+    setRetirerImage(false);
+    setCleFichier((valeur) => valeur + 1);
+    setMessage("");
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function choisirImage(e: React.ChangeEvent<HTMLInputElement>) {
@@ -175,6 +191,10 @@ export default function MenuPage() {
       return;
     }
 
+    if (apercu.startsWith("blob:")) {
+      URL.revokeObjectURL(apercu);
+    }
+
     setMessage("");
     setFichierImage(fichier);
     setApercu(URL.createObjectURL(fichier));
@@ -182,6 +202,10 @@ export default function MenuPage() {
   }
 
   function retirerPhoto() {
+    if (apercu.startsWith("blob:")) {
+      URL.revokeObjectURL(apercu);
+    }
+
     setFichierImage(null);
     setApercu("");
     setRetirerImage(true);
@@ -212,91 +236,6 @@ export default function MenuPage() {
     await supabase.storage.from("plats").remove([morceaux[1]]);
   }
 
-  async function ajouterArticle(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setMessage("");
-
-    if (!nom.trim() || !prix || Number(prix) <= 0 || !categorie) {
-      setMessage("Veuillez remplir correctement les champs obligatoires.");
-      return;
-    }
-
-    if (!restaurantId) {
-      setMessage("Restaurant introuvable.");
-      return;
-    }
-
-    setEnregistrement(true);
-
-    let urlImage: string | null = null;
-
-    if (fichierImage) {
-      try {
-        urlImage = await televerserImage(fichierImage);
-      } catch (erreur) {
-        setMessage(
-          "Erreur d'envoi de la photo : " +
-            (erreur instanceof Error ? erreur.message : "inconnue")
-        );
-        setEnregistrement(false);
-        return;
-      }
-    }
-
-    const { data, error } = await supabase
-      .from("menu_items")
-      .insert({
-        restaurant_id: restaurantId,
-        category_id: categorie,
-        name: nom.trim(),
-        description: description.trim() || null,
-        price: Number(prix),
-        available: true,
-        image_url: urlImage,
-      })
-      .select("id, name, description, price, category_id, image_url")
-      .single();
-
-    if (error) {
-      if (urlImage) await supprimerImageStockee(urlImage);
-      setMessage("Erreur : " + error.message);
-      setEnregistrement(false);
-      return;
-    }
-
-    const cat = categories.find((c) => c.id === data.category_id);
-
-    const nouvelArticle: Article = {
-      id: data.id,
-      nom: data.name,
-      categorieId: data.category_id || "",
-      categorie: cat?.name || "Sans catégorie",
-      prix: Number(data.price),
-      description: data.description || "",
-      imageUrl: data.image_url || "",
-    };
-
-    setArticles((anciens) => [...anciens, nouvelArticle]);
-    viderFormulaire();
-    setMessage("Article ajouté avec succès !");
-    setEnregistrement(false);
-  }
-
-  function preparerModification(article: Article) {
-    setArticleEnCours(article.id);
-    setNom(article.nom);
-    setCategorie(article.categorieId);
-    setPrix(String(article.prix));
-    setDescription(article.description);
-    setImageActuelle(article.imageUrl);
-    setApercu(article.imageUrl);
-    setFichierImage(null);
-    setRetirerImage(false);
-    setCleFichier((valeur) => valeur + 1);
-    setMessage("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
   async function modifierArticle(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setMessage("");
@@ -310,65 +249,64 @@ export default function MenuPage() {
 
     let urlFinale: string | null = imageActuelle || null;
 
-    if (fichierImage) {
-      try {
+    try {
+      if (fichierImage) {
         urlFinale = await televerserImage(fichierImage);
-      } catch (erreur) {
-        setMessage(
-          "Erreur d'envoi de la photo : " +
-            (erreur instanceof Error ? erreur.message : "inconnue")
-        );
-        setEnregistrement(false);
-        return;
+      } else if (retirerImage) {
+        urlFinale = null;
       }
-    } else if (retirerImage) {
-      urlFinale = null;
-    }
 
-    const { error } = await supabase
-      .from("menu_items")
-      .update({
-        name: nom.trim(),
-        category_id: categorie,
-        price: Number(prix),
-        description: description.trim() || null,
-        image_url: urlFinale,
-      })
-      .eq("id", articleEnCours)
-      .eq("restaurant_id", restaurantId);
+      const { error } = await supabase
+        .from("menu_items")
+        .update({
+          name: nom.trim(),
+          category_id: categorie,
+          price: Number(prix),
+          description: description.trim() || null,
+          image_url: urlFinale,
+        })
+        .eq("id", articleEnCours)
+        .eq("restaurant_id", restaurantId);
 
-    if (error) {
-      if (fichierImage && urlFinale) await supprimerImageStockee(urlFinale);
-      setMessage("Erreur de modification : " + error.message);
+      if (error) {
+        if (fichierImage && urlFinale) {
+          await supprimerImageStockee(urlFinale);
+        }
+        throw error;
+      }
+
+      if (imageActuelle && urlFinale !== imageActuelle) {
+        await supprimerImageStockee(imageActuelle);
+      }
+
+      const cat = categories.find((c) => c.id === categorie);
+
+      setArticles((anciens) =>
+        anciens.map((article) =>
+          article.id === articleEnCours
+            ? {
+                ...article,
+                nom: nom.trim(),
+                categorieId: categorie,
+                categorie: cat?.name || "Sans catégorie",
+                prix: Number(prix),
+                description: description.trim(),
+                imageUrl: urlFinale || "",
+              }
+            : article
+        )
+      );
+
+      viderFormulaire();
+      setMessage("Article modifié avec succès !");
+    } catch (erreur) {
+      setMessage(
+        "Erreur de modification : " +
+          (erreur instanceof Error ? erreur.message : "inconnue")
+      );
+    } finally {
       setEnregistrement(false);
-      return;
     }
-
-    if (imageActuelle && urlFinale !== imageActuelle) {
-      await supprimerImageStockee(imageActuelle);
-    }
-
-    const cat = categories.find((c) => c.id === categorie);
-
-    setArticles((anciens) =>
-      anciens.map((article) =>
-        article.id === articleEnCours
-          ? {
-              ...article,
-              nom: nom.trim(),
-              categorieId: categorie,
-              categorie: cat?.name || "Sans catégorie",
-              prix: Number(prix),
-              description: description.trim(),
-              imageUrl: urlFinale || "",
-            }
-          : article
-      )
-    );
-
-    viderFormulaire();
-    setMessage("Article modifié avec succès !");
-    setEnregistrement(false);
   }
 
   async function supprimerArticle(id: string) {
@@ -416,139 +354,128 @@ export default function MenuPage() {
     <>
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-[#453653]">
-          Gestion de mon menu
+          Mon menu
         </h1>
 
         <p className="text-[#806F8A] mt-2 text-sm">
-          Ajoutez, modifiez ou supprimez les plats et boissons de votre
-          restaurant.
+          Consultez et gérez les plats et boissons de votre restaurant.
         </p>
       </div>
 
-      <section className="max-w-3xl">
-        <h2 className="text-2xl font-bold text-[#453653] mb-4">
-          {articleEnCours ? "Modifier un article" : "Ajouter un article"}
-        </h2>
+      {articleEnCours && (
+        <section className="max-w-3xl mb-8">
+          <h2 className="text-2xl font-bold text-[#453653] mb-4">
+            Modifier un article
+          </h2>
 
-        <form
-          onSubmit={articleEnCours ? modifierArticle : ajouterArticle}
-          className="bg-white/85 backdrop-blur-lg rounded-3xl border border-white/80 shadow-sm p-6 space-y-4"
-        >
-          <div>
-            <label className="block font-semibold text-[#453653] mb-2">
-              Nom de l&apos;article
-            </label>
-            <input
-              value={nom}
-              onChange={(e) => setNom(e.target.value)}
-              className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
-              placeholder="Exemple : Poulet braisé"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-[#453653] mb-2">
-              Catégorie
-            </label>
-            <select
-              value={categorie}
-              onChange={(e) => setCategorie(e.target.value)}
-              className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
-              required
-            >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-semibold text-[#453653] mb-2">
-              Prix (FCFA)
-            </label>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={prix}
-              onChange={(e) => setPrix(e.target.value)}
-              className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
-              placeholder="Exemple : 3000"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-[#453653] mb-2">
-              Description
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
-              placeholder="Décrivez votre plat..."
-              rows={3}
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-[#453653] mb-2">
-              Photo du plat (facultatif)
-            </label>
-
-            {apercu && (
-              <img
-                src={apercu}
-                alt="Aperçu du plat"
-                className="w-40 h-40 object-cover rounded-2xl border border-[#EEE7F5] mb-3"
+          <form
+            onSubmit={modifierArticle}
+            className="bg-white/85 backdrop-blur-lg rounded-3xl border border-white/80 shadow-sm p-6 space-y-4"
+          >
+            <div>
+              <label className="block font-semibold text-[#453653] mb-2">
+                Nom de l'article
+              </label>
+              <input
+                value={nom}
+                onChange={(e) => setNom(e.target.value)}
+                className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
+                required
               />
-            )}
+            </div>
 
-            <div className="flex flex-wrap gap-3">
-              <label className="cursor-pointer bg-[#F0E7F8] hover:bg-[#E9DDF8] text-[#805D9E] px-4 py-2.5 rounded-xl text-sm font-semibold transition">
-                {apercu ? "Changer la photo" : "Choisir une photo"}
-                <input
-                  key={cleFichier}
-                  type="file"
-                  accept="image/*"
-                  onChange={choisirImage}
-                  className="hidden"
-                />
+            <div>
+              <label className="block font-semibold text-[#453653] mb-2">
+                Catégorie
+              </label>
+              <select
+                value={categorie}
+                onChange={(e) => setCategorie(e.target.value)}
+                className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
+                required
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-[#453653] mb-2">
+                Prix (FCFA)
+              </label>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={prix}
+                onChange={(e) => setPrix(e.target.value)}
+                className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-[#453653] mb-2">
+                Description
+              </label>
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full border border-[#E3D8EE] bg-white rounded-xl p-3 outline-none focus:border-[#B69ACD]"
+                rows={3}
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-[#453653] mb-2">
+                Photo du plat
               </label>
 
               {apercu && (
-                <button
-                  type="button"
-                  onClick={retirerPhoto}
-                  className="bg-[#F8E5F0] hover:bg-[#F2D3E4] text-[#A5567F] px-4 py-2.5 rounded-xl text-sm font-semibold transition"
-                >
-                  Retirer la photo
-                </button>
+                <img
+                  src={apercu}
+                  alt="Aperçu du plat"
+                  className="w-40 h-40 object-cover rounded-2xl border border-[#EEE7F5] mb-3"
+                />
               )}
+
+              <div className="flex flex-wrap gap-3">
+                <label className="cursor-pointer bg-[#F0E7F8] hover:bg-[#E9DDF8] text-[#805D9E] px-4 py-2.5 rounded-xl text-sm font-semibold transition">
+                  {apercu ? "Changer la photo" : "Choisir une photo"}
+                  <input
+                    key={cleFichier}
+                    type="file"
+                    accept="image/*"
+                    onChange={choisirImage}
+                    className="hidden"
+                  />
+                </label>
+
+                {apercu && (
+                  <button
+                    type="button"
+                    onClick={retirerPhoto}
+                    className="bg-[#F8E5F0] hover:bg-[#F2D3E4] text-[#A5567F] px-4 py-2.5 rounded-xl text-sm font-semibold transition"
+                  >
+                    Retirer la photo
+                  </button>
+                )}
+              </div>
             </div>
 
-            <p className="text-xs text-gray-500 mt-2">
-              Depuis la galerie ou l&apos;appareil photo. La photo est réduite
-              automatiquement.
-            </p>
-          </div>
+            <button
+              type="submit"
+              disabled={enregistrement || categories.length === 0}
+              className="w-full bg-gradient-to-r from-[#B69ACD] to-[#D6A9C4] text-white font-semibold rounded-xl py-3 shadow-sm hover:opacity-90 transition disabled:opacity-50"
+            >
+              {enregistrement
+                ? "Enregistrement..."
+                : "Enregistrer les modifications"}
+            </button>
 
-          <button
-            type="submit"
-            disabled={enregistrement || categories.length === 0}
-            className="w-full bg-gradient-to-r from-[#B69ACD] to-[#D6A9C4] text-white font-semibold rounded-xl py-3 shadow-sm hover:opacity-90 transition disabled:opacity-50"
-          >
-            {enregistrement
-              ? "Enregistrement..."
-              : articleEnCours
-                ? "Enregistrer les modifications"
-                : "Ajouter au menu"}
-          </button>
-
-          {articleEnCours && (
             <button
               type="button"
               onClick={viderFormulaire}
@@ -556,18 +483,35 @@ export default function MenuPage() {
             >
               Annuler la modification
             </button>
-          )}
+          </form>
+        </section>
+      )}
 
-          {message && (
-            <p className="text-center text-sm bg-[#F7F0FA] text-[#805D9E] rounded-xl p-3">
-              {message}
+      <section className="max-w-4xl">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+          <div>
+            <h2 className="text-2xl font-bold text-[#453653]">
+              Articles disponibles
+            </h2>
+            <p className="text-sm text-[#806F8A] mt-1">
+              {articles.length} article(s) enregistré(s)
             </p>
-          )}
-        </form>
+          </div>
 
-        <h2 className="text-2xl font-bold text-[#453653] mt-10 mb-4">
-          Mes articles ({articles.length})
-        </h2>
+          <button
+            type="button"
+            onClick={() => router.push("/dashboard/menu/ajouter")}
+            className="bg-gradient-to-r from-[#B69ACD] to-[#D6A9C4] text-white font-semibold rounded-xl px-5 py-3 shadow-sm hover:opacity-90 transition"
+          >
+            + Ajouter un plat
+          </button>
+        </div>
+
+        {message && (
+          <p className="text-center text-sm bg-[#F7F0FA] text-[#805D9E] rounded-xl p-3 mb-5">
+            {message}
+          </p>
+        )}
 
         <div className="space-y-4">
           {articles.map((article) => (
@@ -575,26 +519,27 @@ export default function MenuPage() {
               key={article.id}
               className="bg-white/85 backdrop-blur-lg rounded-3xl border border-white/80 shadow-sm p-5"
             >
-              <div className="flex gap-4">
-                {article.imageUrl && (
+              <div className="flex flex-col sm:flex-row gap-4">
+                {article.imageUrl ? (
                   <img
                     src={article.imageUrl}
                     alt={article.nom}
-                    className="w-20 h-20 object-cover rounded-2xl shrink-0"
+                    className="w-24 h-24 object-cover rounded-2xl shrink-0"
                   />
+                ) : (
+                  <div className="w-24 h-24 rounded-2xl bg-[#F7F0FA] flex items-center justify-center shrink-0">
+                    <span className="text-3xl">🍽️</span>
+                  </div>
                 )}
 
                 <div className="flex-1 min-w-0">
-                  <div className="flex justify-between gap-4">
+                  <div className="flex flex-wrap justify-between gap-3">
                     <div>
-                      <h3 className="font-bold text-[#453653]">
+                      <h3 className="font-bold text-[#453653] text-lg">
                         {article.nom}
                       </h3>
                       <p className="text-sm text-[#9277B0] font-medium">
                         {article.categorie}
-                      </p>
-                      <p className="text-gray-600 text-sm mt-2">
-                        {article.description}
                       </p>
                     </div>
 
@@ -602,6 +547,12 @@ export default function MenuPage() {
                       {article.prix.toLocaleString("fr-FR")} FCFA
                     </p>
                   </div>
+
+                  {article.description && (
+                    <p className="text-gray-600 text-sm mt-2">
+                      {article.description}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -609,7 +560,7 @@ export default function MenuPage() {
                 <button
                   type="button"
                   onClick={() => preparerModification(article)}
-                  className="flex-1 bg-[#F0E7F8] hover:bg-[#E9DDF8] text-[#805D9E] rounded-xl py-2 text-sm font-semibold transition"
+                  className="flex-1 bg-[#F0E7F8] hover:bg-[#E9DDF8] text-[#805D9E] rounded-xl py-2.5 text-sm font-semibold transition"
                 >
                   Modifier
                 </button>
@@ -617,7 +568,7 @@ export default function MenuPage() {
                 <button
                   type="button"
                   onClick={() => supprimerArticle(article.id)}
-                  className="flex-1 bg-[#F8E5F0] hover:bg-[#F2D3E4] text-[#A5567F] rounded-xl py-2 text-sm font-semibold transition"
+                  className="flex-1 bg-[#F8E5F0] hover:bg-[#F2D3E4] text-[#A5567F] rounded-xl py-2.5 text-sm font-semibold transition"
                 >
                   Supprimer
                 </button>
@@ -626,9 +577,22 @@ export default function MenuPage() {
           ))}
 
           {articles.length === 0 && (
-            <p className="text-gray-500 text-center bg-white/85 rounded-3xl p-6">
-              Aucun article ajouté pour le moment.
-            </p>
+            <div className="text-center bg-white/85 rounded-3xl p-8 border border-[#EEE7F5]">
+              <p className="text-4xl mb-3">🍽️</p>
+              <h3 className="font-bold text-[#453653]">
+                Votre menu est encore vide
+              </h3>
+              <p className="text-gray-500 text-sm mt-2 mb-5">
+                Ajoutez votre premier plat ou votre première boisson.
+              </p>
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/menu/ajouter")}
+                className="bg-gradient-to-r from-[#B69ACD] to-[#D6A9C4] text-white font-semibold rounded-xl px-5 py-3"
+              >
+                + Ajouter un plat
+              </button>
+            </div>
           )}
         </div>
       </section>
