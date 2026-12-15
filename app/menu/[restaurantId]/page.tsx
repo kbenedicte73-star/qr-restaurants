@@ -11,6 +11,7 @@ type MenuItem = {
   description: string | null;
   price: number;
   category_id: string | null;
+  image_url: string | null;
 };
 
 type Category = {
@@ -20,6 +21,11 @@ type Category = {
 
 type CartItem = MenuItem & {
   quantity: number;
+};
+
+type RestaurantTable = {
+  id: string;
+  table_number: string;
 };
 
 function MenuPublicContent() {
@@ -35,8 +41,7 @@ function MenuPublicContent() {
   const [panier, setPanier] = useState<CartItem[]>([]);
   const [chargement, setChargement] = useState(true);
   const [message, setMessage] = useState("");
-  const [nomClient, setNomClient] = useState("");
-  const [telephone, setTelephone] = useState("");
+  const [numeroTable, setNumeroTable] = useState("");
   const [envoi, setEnvoi] = useState(false);
 
   useEffect(() => {
@@ -65,7 +70,7 @@ function MenuPublicContent() {
 
         const { data: items, error: erreurItems } = await supabase
           .from("menu_items")
-          .select("id, name, description, price, category_id")
+          .select("id, name, description, price, category_id, image_url")
           .eq("restaurant_id", restaurantId)
           .eq("available", true)
           .order("name");
@@ -140,8 +145,8 @@ function MenuPublicContent() {
       return;
     }
 
-    if (!nomClient.trim() || !telephone.trim()) {
-      setMessage("Veuillez renseigner votre nom et votre téléphone.");
+    if (!numeroTable.trim()) {
+      setMessage("Veuillez renseigner votre numéro de table.");
       return;
     }
 
@@ -149,13 +154,13 @@ function MenuPublicContent() {
     setMessage("");
 
     try {
-      // Vérifier que le QR Code correspond à une table active du restaurant.
-      let tableValide: string | null = null;
+      let tableValide: RestaurantTable | null = null;
 
+      // CAS 1 : Le client arrive avec un QR Code.
       if (tableId) {
         const { data: table, error: erreurTable } = await supabase
           .from("restaurant_tables")
-          .select("id")
+          .select("id, table_number")
           .eq("id", tableId)
           .eq("restaurant_id", restaurantId)
           .eq("is_active", true)
@@ -165,20 +170,46 @@ function MenuPublicContent() {
 
         if (!table) {
           throw new Error(
-            "Cette table est introuvable ou n'est plus active. Veuillez scanner le QR Code de votre table."
+            "Cette table est introuvable ou n'est plus active."
           );
         }
 
-        tableValide = table.id;
+        if (String(table.table_number) !== numeroTable.trim()) {
+          throw new Error(
+            "Le numéro saisi ne correspond pas à votre QR Code."
+          );
+        }
+
+        tableValide = table;
+      } else {
+        // CAS 2 : Le client saisit son numéro de table.
+        const { data: tables, error: erreurTable } = await supabase
+          .from("restaurant_tables")
+          .select("id, table_number")
+          .eq("restaurant_id", restaurantId)
+          .eq("table_number", numeroTable.trim())
+          .eq("is_active", true)
+          .limit(1);
+
+        if (erreurTable) throw erreurTable;
+
+        if (!tables || tables.length === 0) {
+          throw new Error(
+            "Ce numéro de table n'existe pas. Vérifiez auprès du personnel."
+          );
+        }
+
+        tableValide = tables[0];
       }
 
+      // Enregistrer la commande.
       const { data: commande, error: erreurCommande } = await supabase
         .from("orders")
         .insert({
           restaurant_id: restaurantId,
-          table_id: tableValide,
-          customer_name: nomClient.trim(),
-          customer_phone: telephone.trim(),
+          table_id: tableValide.id,
+          customer_name: null,
+          customer_phone: null,
           total: total,
           status: "pending",
         })
@@ -187,6 +218,7 @@ function MenuPublicContent() {
 
       if (erreurCommande) throw erreurCommande;
 
+      // Enregistrer les articles commandés.
       const articlesCommande = panier.map((item) => ({
         order_id: commande.id,
         menu_item_id: item.id,
@@ -201,11 +233,14 @@ function MenuPublicContent() {
       if (erreurArticles) throw erreurArticles;
 
       setPanier([]);
-      setNomClient("");
-      setTelephone("");
-      setMessage("Votre commande a été enregistrée avec succès ! Merci.");
+      setNumeroTable("");
+
+      setMessage(
+        "Votre commande a été enregistrée avec succès ! Merci."
+      );
     } catch (erreur: any) {
       console.error("Erreur commande :", erreur);
+
       setMessage(
         erreur.message || "Une erreur est survenue pendant la commande."
       );
@@ -221,6 +256,7 @@ function MenuPublicContent() {
   return (
     <main className="min-h-screen bg-orange-50 p-6">
       <div className="max-w-3xl mx-auto bg-white rounded-xl shadow p-6">
+
         <h1 className="text-3xl font-bold text-orange-600 text-center">
           {restaurant || "Notre restaurant"}
         </h1>
@@ -249,6 +285,7 @@ function MenuPublicContent() {
 
         {categories.map((categorie) => (
           <section key={categorie.id} className="mt-8">
+
             <h2 className="text-xl font-bold text-orange-600 border-b pb-2">
               {categorie.name}
             </h2>
@@ -257,36 +294,58 @@ function MenuPublicContent() {
               .filter((article) => article.category_id === categorie.id)
               .map((article) => (
                 <div key={article.id} className="py-4 border-b">
-                  <div className="flex justify-between gap-4">
-                    <div>
-                      <h3 className="font-semibold text-gray-800">
-                        {article.name}
-                      </h3>
 
-                      {article.description && (
-                        <p className="text-sm text-gray-500 mt-1">
-                          {article.description}
-                        </p>
-                      )}
+                  <div className="flex gap-4">
+
+                    {article.image_url && (
+                      <img
+                        src={article.image_url}
+                        alt={article.name}
+                        loading="lazy"
+                        className="w-24 h-24 object-cover rounded-xl shrink-0"
+                      />
+                    )}
+
+                    <div className="flex-1 min-w-0">
+
+                      <div className="flex justify-between gap-4">
+
+                        <div>
+                          <h3 className="font-semibold text-gray-800">
+                            {article.name}
+                          </h3>
+
+                          {article.description && (
+                            <p className="text-sm text-gray-500 mt-1">
+                              {article.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <span className="font-bold text-orange-600 whitespace-nowrap">
+                          {Number(article.price).toLocaleString("fr-FR")} FCFA
+                        </span>
+
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => ajouterAuPanier(article)}
+                        className="mt-3 bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg"
+                      >
+                        Ajouter au panier
+                      </button>
+
                     </div>
-
-                    <span className="font-bold text-orange-600 whitespace-nowrap">
-                      {Number(article.price).toLocaleString("fr-FR")} FCFA
-                    </span>
                   </div>
-
-                  <button
-                    onClick={() => ajouterAuPanier(article)}
-                    className="mt-3 bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg"
-                  >
-                    Ajouter au panier
-                  </button>
                 </div>
               ))}
+
           </section>
         ))}
 
         <section className="mt-10 bg-orange-50 rounded-xl p-5">
+
           <h2 className="text-2xl font-bold text-orange-600">
             Mon panier ({nombreArticles})
           </h2>
@@ -297,29 +356,39 @@ function MenuPublicContent() {
             </p>
           ) : (
             <>
+
               {panier.map((item) => (
                 <div
                   key={item.id}
                   className="border-b py-4 flex flex-col gap-3"
                 >
+
                   <div className="flex justify-between gap-3">
-                    <span className="font-semibold">{item.name}</span>
+                    <span className="font-semibold">
+                      {item.name}
+                    </span>
+
                     <span className="font-bold whitespace-nowrap">
                       {(Number(item.price) * item.quantity).toLocaleString("fr-FR")} FCFA
                     </span>
                   </div>
 
                   <div className="flex items-center gap-3">
+
                     <button
+                      type="button"
                       onClick={() => changerQuantite(item.id, -1)}
                       className="bg-white border rounded-lg px-3 py-1"
                     >
                       −
                     </button>
 
-                    <span className="font-bold">{item.quantity}</span>
+                    <span className="font-bold">
+                      {item.quantity}
+                    </span>
 
                     <button
+                      type="button"
                       onClick={() => changerQuantite(item.id, 1)}
                       className="bg-white border rounded-lg px-3 py-1"
                     >
@@ -327,53 +396,54 @@ function MenuPublicContent() {
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => retirerDuPanier(item.id)}
                       className="text-red-600 text-sm ml-auto"
                     >
                       Retirer
                     </button>
+
                   </div>
                 </div>
               ))}
 
               <div className="flex justify-between mt-5 text-xl font-bold">
                 <span>Total</span>
+
                 <span className="text-orange-600">
                   {total.toLocaleString("fr-FR")} FCFA
                 </span>
               </div>
 
-              <form onSubmit={validerCommande} className="mt-6 space-y-4">
+              <form
+                onSubmit={validerCommande}
+                className="mt-6 space-y-4"
+              >
+
                 <h3 className="text-lg font-bold text-gray-800">
-                  Vos informations
+                  Où êtes-vous installés ?
                 </h3>
 
                 <div>
+
                   <label className="block text-sm font-medium mb-2">
-                    Votre nom complet
+                    Numéro de table *
                   </label>
+
                   <input
                     type="text"
-                    value={nomClient}
-                    onChange={(e) => setNomClient(e.target.value)}
-                    placeholder="Exemple : Koffi Jean"
+                    inputMode="numeric"
+                    value={numeroTable}
+                    onChange={(e) => setNumeroTable(e.target.value)}
+                    placeholder="Exemple : 03"
                     required
                     className="w-full border rounded-lg p-3"
                   />
-                </div>
 
-                <div>
-                  <label className="block text-sm font-medium mb-2">
-                    Votre numéro de téléphone
-                  </label>
-                  <input
-                    type="tel"
-                    value={telephone}
-                    onChange={(e) => setTelephone(e.target.value)}
-                    placeholder="Exemple : 0700000000"
-                    required
-                    className="w-full border rounded-lg p-3"
-                  />
+                  <p className="text-sm text-gray-500 mt-2">
+                    Saisissez le numéro inscrit sur votre table.
+                  </p>
+
                 </div>
 
                 <button
@@ -381,11 +451,15 @@ function MenuPublicContent() {
                   disabled={envoi || panier.length === 0}
                   className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-gray-400 text-white font-bold py-3 rounded-lg"
                 >
-                  {envoi ? "Enregistrement..." : "Valider ma commande"}
+                  {envoi
+                    ? "Enregistrement..."
+                    : "Valider ma commande"}
                 </button>
+
               </form>
             </>
           )}
+
         </section>
       </div>
     </main>
@@ -394,7 +468,13 @@ function MenuPublicContent() {
 
 export default function MenuPublic() {
   return (
-    <Suspense fallback={<p className="p-10 text-center">Chargement du menu...</p>}>
+    <Suspense
+      fallback={
+        <p className="p-10 text-center">
+          Chargement du menu...
+        </p>
+      }
+    >
       <MenuPublicContent />
     </Suspense>
   );
