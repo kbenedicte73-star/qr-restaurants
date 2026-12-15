@@ -1,7 +1,7 @@
 
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -11,7 +11,7 @@ type MenuItem = {
   description: string | null;
   price: number;
   category_id: string | null;
-  image_url: string | null;
+  available: boolean;
 };
 
 type Category = {
@@ -19,127 +19,144 @@ type Category = {
   name: string;
 };
 
+type RestaurantTable = {
+  id: string;
+  table_number: string;
+  is_active: boolean;
+};
+
 type CartItem = MenuItem & {
   quantity: number;
 };
 
-type RestaurantTable = {
-  id: string;
-  table_number: string;
-};
-
-function MenuPublicContent() {
+export default function PublicMenuPage() {
   const params = useParams();
   const searchParams = useSearchParams();
 
   const restaurantId = params.restaurantId as string;
-  const tableId = searchParams.get("table");
+  const tableIdFromQR = searchParams.get("table");
 
-  const [restaurant, setRestaurant] = useState("");
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [restaurantName, setRestaurantName] = useState("Restaurant");
   const [articles, setArticles] = useState<MenuItem[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [panier, setPanier] = useState<CartItem[]>([]);
-  const [chargement, setChargement] = useState(true);
-  const [message, setMessage] = useState("");
   const [numeroTable, setNumeroTable] = useState("");
-  const [envoi, setEnvoi] = useState(false);
+  const [chargement, setChargement] = useState(true);
+  const [validationEnCours, setValidationEnCours] = useState(false);
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    async function chargerMenu() {
-      try {
-        const { data: resto, error: erreurResto } = await supabase
-          .from("restaurants")
-          .select("name")
-          .eq("id", restaurantId)
-          .single();
+    if (restaurantId) {
+      chargerMenu();
+    }
+  }, [restaurantId]);
 
-        if (erreurResto || !resto) {
-          setMessage("Restaurant introuvable.");
-          return;
-        }
+  async function chargerMenu() {
+    setChargement(true);
+    setMessage("");
 
-        setRestaurant(resto.name);
+    const { data: restaurant, error: erreurRestaurant } = await supabase
+      .from("restaurants")
+      .select("name")
+      .eq("id", restaurantId)
+      .single();
 
-        const { data: cats, error: erreurCats } = await supabase
-          .from("categories")
-          .select("id, name")
-          .eq("restaurant_id", restaurantId)
-          .order("name");
+    if (erreurRestaurant) {
+      setMessage("Impossible de charger le restaurant.");
+      setChargement(false);
+      return;
+    }
 
-        if (erreurCats) throw erreurCats;
+    if (restaurant?.name) {
+      setRestaurantName(restaurant.name);
+    }
 
-        const { data: items, error: erreurItems } = await supabase
-          .from("menu_items")
-          .select("id, name, description, price, category_id, image_url")
-          .eq("restaurant_id", restaurantId)
-          .eq("available", true)
-          .order("name");
+    const { data: categoriesData, error: erreurCategories } = await supabase
+      .from("categories")
+      .select("id, name")
+      .eq("restaurant_id", restaurantId)
+      .order("name");
 
-        if (erreurItems) throw erreurItems;
+    if (erreurCategories) {
+      setMessage("Impossible de charger les catégories.");
+      setChargement(false);
+      return;
+    }
 
-        setCategories(
-          (cats || []).filter((cat) =>
-            (items || []).some((item) => item.category_id === cat.id)
-          )
-        );
+    setCategories(categoriesData || []);
 
-        setArticles(items || []);
-      } catch (erreur) {
-        console.error(erreur);
-        setMessage("Impossible de charger le menu.");
-      } finally {
-        setChargement(false);
+    const { data: articlesData, error: erreurArticles } = await supabase
+      .from("menu_items")
+      .select("id, name, description, price, category_id, available")
+      .eq("restaurant_id", restaurantId)
+      .eq("available", true)
+      .order("name");
+
+    if (erreurArticles) {
+      setMessage("Impossible de charger les articles du menu.");
+      setChargement(false);
+      return;
+    }
+
+    setArticles(articlesData || []);
+
+    if (tableIdFromQR) {
+      const { data: tableQR } = await supabase
+        .from("restaurant_tables")
+        .select("id, table_number, is_active")
+        .eq("id", tableIdFromQR)
+        .eq("restaurant_id", restaurantId)
+        .eq("is_active", true)
+        .maybeSingle();
+
+      if (tableQR) {
+        setNumeroTable(String(tableQR.table_number));
       }
     }
 
-    if (restaurantId) chargerMenu();
-  }, [restaurantId]);
+    setChargement(false);
+  }
 
   function ajouterAuPanier(article: MenuItem) {
-    setPanier((anciens) => {
-      const existe = anciens.find((item) => item.id === article.id);
+    setMessage("");
 
-      if (existe) {
-        return anciens.map((item) =>
+    setPanier((ancienPanier) => {
+      const articleExiste = ancienPanier.find(
+        (item) => item.id === article.id
+      );
+
+      if (articleExiste) {
+        return ancienPanier.map((item) =>
           item.id === article.id
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
       }
 
-      return [...anciens, { ...article, quantity: 1 }];
+      return [...ancienPanier, { ...article, quantity: 1 }];
     });
   }
 
-  function changerQuantite(id: string, variation: number) {
-    setPanier((anciens) =>
-      anciens
+  function diminuerQuantite(articleId: string) {
+    setPanier((ancienPanier) =>
+      ancienPanier
         .map((item) =>
-          item.id === id
-            ? { ...item, quantity: item.quantity + variation }
+          item.id === articleId
+            ? { ...item, quantity: item.quantity - 1 }
             : item
         )
         .filter((item) => item.quantity > 0)
     );
   }
 
-  function retirerDuPanier(id: string) {
-    setPanier((anciens) => anciens.filter((item) => item.id !== id));
+  function calculerTotal() {
+    return panier.reduce(
+      (total, item) => total + Number(item.price) * item.quantity,
+      0
+    );
   }
 
-  const nombreArticles = panier.reduce(
-    (total, item) => total + item.quantity,
-    0
-  );
-
-  const total = panier.reduce(
-    (somme, item) => somme + Number(item.price) * item.quantity,
-    0
-  );
-
-  async function validerCommande(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-
+  async function validerCommande() {
     if (panier.length === 0) {
       setMessage("Votre panier est vide.");
       return;
@@ -150,332 +167,258 @@ function MenuPublicContent() {
       return;
     }
 
-    setEnvoi(true);
+    setValidationEnCours(true);
     setMessage("");
 
     try {
       let tableValide: RestaurantTable | null = null;
 
-      // CAS 1 : Le client arrive avec un QR Code.
-      if (tableId) {
-        const { data: table, error: erreurTable } = await supabase
+      // Si le client arrive avec un QR code, vérifier cette table.
+      if (tableIdFromQR) {
+        const { data: tableQR, error: erreurQR } = await supabase
           .from("restaurant_tables")
-          .select("id, table_number")
-          .eq("id", tableId)
+          .select("id, table_number, is_active")
+          .eq("id", tableIdFromQR)
           .eq("restaurant_id", restaurantId)
           .eq("is_active", true)
           .maybeSingle();
 
-        if (erreurTable) throw erreurTable;
+        if (erreurQR) throw erreurQR;
 
-        if (!table) {
+        if (
+          !tableQR ||
+          String(tableQR.table_number) !== numeroTable.trim()
+        ) {
           throw new Error(
-            "Cette table est introuvable ou n'est plus active."
+            "Le numéro de table ne correspond pas au QR code."
           );
         }
 
-        if (String(table.table_number) !== numeroTable.trim()) {
-          throw new Error(
-            "Le numéro saisi ne correspond pas à votre QR Code."
-          );
-        }
-
-        tableValide = table;
+        tableValide = tableQR;
       } else {
-        // CAS 2 : Le client saisit son numéro de table.
-        const { data: tables, error: erreurTable } = await supabase
+        // Si le client n'arrive pas par QR code, rechercher sa table.
+        const { data: tables, error: erreurTables } = await supabase
           .from("restaurant_tables")
-          .select("id, table_number")
+          .select("id, table_number, is_active")
           .eq("restaurant_id", restaurantId)
-          .eq("table_number", numeroTable.trim())
-          .eq("is_active", true)
-          .limit(1);
+          .eq("is_active", true);
 
-        if (erreurTable) throw erreurTable;
+        if (erreurTables) throw erreurTables;
 
-        if (!tables || tables.length === 0) {
+        tableValide =
+          tables?.find(
+            (table) =>
+              String(table.table_number) === numeroTable.trim()
+          ) || null;
+
+        if (!tableValide) {
           throw new Error(
-            "Ce numéro de table n'existe pas. Vérifiez auprès du personnel."
+            "Cette table n'existe pas ou n'est pas active."
           );
         }
-
-        tableValide = tables[0];
       }
 
-      // Enregistrer la commande.
-      const { data: commande, error: erreurCommande } = await supabase
-        .from("orders")
-        .insert({
-          restaurant_id: restaurantId,
-          table_id: tableValide.id,
-          customer_name: null,
-          customer_phone: null,
-          total: total,
-          status: "pending",
-        })
-        .select("id")
-        .single();
+      // Enregistrer la commande et ses articles de manière sécurisée.
+      const { data: commande, error: erreurCommande } =
+        await supabase.rpc("creer_commande", {
+          p_restaurant_id: restaurantId,
+          p_table_id: tableValide.id,
+          p_items: panier.map((item) => ({
+            menu_item_id: item.id,
+            quantity: item.quantity,
+          })),
+        });
 
       if (erreurCommande) throw erreurCommande;
 
-      // Enregistrer les articles commandés.
-      const articlesCommande = panier.map((item) => ({
-        order_id: commande.id,
-        menu_item_id: item.id,
-        quantity: item.quantity,
-        unit_price: Number(item.price),
-      }));
-
-      const { error: erreurArticles } = await supabase
-        .from("order_items")
-        .insert(articlesCommande);
-
-      if (erreurArticles) throw erreurArticles;
+      if (!commande) {
+        throw new Error("La commande n'a pas pu être enregistrée.");
+      }
 
       setPanier([]);
-      setNumeroTable("");
-
-      setMessage(
-        "Votre commande a été enregistrée avec succès ! Merci."
-      );
+      setMessage("Votre commande a été envoyée avec succès !");
+      setNumeroTable(String(tableValide.table_number));
     } catch (erreur: any) {
       console.error("Erreur commande :", erreur);
-
       setMessage(
-        erreur.message || "Une erreur est survenue pendant la commande."
+        erreur.message || "Une erreur est survenue lors de la commande."
       );
     } finally {
-      setEnvoi(false);
+      setValidationEnCours(false);
     }
   }
 
   if (chargement) {
-    return <p className="p-10 text-center">Chargement du menu...</p>;
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-purple-50">
+        <p className="text-purple-700 font-semibold">
+          Chargement du menu...
+        </p>
+      </main>
+    );
   }
 
   return (
-    <main className="min-h-screen bg-orange-50 p-6">
-      <div className="max-w-3xl mx-auto bg-white rounded-xl shadow p-6">
-
-        <h1 className="text-3xl font-bold text-orange-600 text-center">
-          {restaurant || "Notre restaurant"}
-        </h1>
-
-        <p className="text-center text-gray-500 mt-2">
-          Découvrez notre menu
-        </p>
-
-        {tableId && (
-          <p className="text-center mt-3 font-semibold text-orange-600">
-            Commande depuis votre table
+    <main className="min-h-screen bg-purple-50 px-4 py-8">
+      <div className="max-w-3xl mx-auto">
+        <header className="text-center mb-8">
+          <h1 className="text-3xl font-bold text-purple-800">
+            {restaurantName}
+          </h1>
+          <p className="text-gray-600 mt-2">
+            Bienvenue ! Découvrez notre menu et passez votre commande.
           </p>
-        )}
+        </header>
 
-        {message && (
-          <p className="text-center mt-6 text-green-700 bg-green-50 p-3 rounded-lg">
-            {message}
-          </p>
-        )}
+        <section className="bg-white rounded-2xl shadow-sm p-5 mb-6">
+          <h2 className="text-xl font-bold text-purple-800 mb-4">
+            Notre menu
+          </h2>
 
-        {articles.length === 0 && !message && (
-          <p className="text-center mt-8 text-gray-500">
-            Aucun plat disponible pour le moment.
-          </p>
-        )}
+          {articles.length === 0 ? (
+            <p className="text-gray-500">
+              Aucun article disponible pour le moment.
+            </p>
+          ) : (
+            categories.map((categorie) => {
+              const articlesCategorie = articles.filter(
+                (article) => article.category_id === categorie.id
+              );
 
-        {categories.map((categorie) => (
-          <section key={categorie.id} className="mt-8">
+              if (articlesCategorie.length === 0) return null;
 
-            <h2 className="text-xl font-bold text-orange-600 border-b pb-2">
-              {categorie.name}
-            </h2>
+              return (
+                <div key={categorie.id} className="mb-6">
+                  <h3 className="text-lg font-bold text-gray-800 mb-3">
+                    {categorie.name}
+                  </h3>
 
-            {articles
-              .filter((article) => article.category_id === categorie.id)
-              .map((article) => (
-                <div key={article.id} className="py-4 border-b">
-
-                  <div className="flex gap-4">
-
-                    {article.image_url && (
-                      <img
-                        src={article.image_url}
-                        alt={article.name}
-                        loading="lazy"
-                        className="w-24 h-24 object-cover rounded-xl shrink-0"
-                      />
-                    )}
-
-                    <div className="flex-1 min-w-0">
-
-                      <div className="flex justify-between gap-4">
-
+                  <div className="space-y-3">
+                    {articlesCategorie.map((article) => (
+                      <div
+                        key={article.id}
+                        className="border border-gray-200 rounded-xl p-4 flex items-center justify-between gap-4"
+                      >
                         <div>
-                          <h3 className="font-semibold text-gray-800">
+                          <h4 className="font-semibold text-gray-900">
                             {article.name}
-                          </h3>
+                          </h4>
 
                           {article.description && (
                             <p className="text-sm text-gray-500 mt-1">
                               {article.description}
                             </p>
                           )}
+
+                          <p className="font-bold text-purple-700 mt-2">
+                            {Number(article.price).toLocaleString("fr-FR")} FCFA
+                          </p>
                         </div>
 
-                        <span className="font-bold text-orange-600 whitespace-nowrap">
-                          {Number(article.price).toLocaleString("fr-FR")} FCFA
-                        </span>
-
+                        <button
+                          onClick={() => ajouterAuPanier(article)}
+                          className="bg-purple-700 hover:bg-purple-800 text-white rounded-lg px-4 py-2 font-semibold"
+                        >
+                          Ajouter
+                        </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => ajouterAuPanier(article)}
-                        className="mt-3 bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg"
-                      >
-                        Ajouter au panier
-                      </button>
-
-                    </div>
+                    ))}
                   </div>
                 </div>
-              ))}
+              );
+            })
+          )}
+        </section>
 
-          </section>
-        ))}
-
-        <section className="mt-10 bg-orange-50 rounded-xl p-5">
-
-          <h2 className="text-2xl font-bold text-orange-600">
-            Mon panier ({nombreArticles})
+        <section className="bg-white rounded-2xl shadow-sm p-5">
+          <h2 className="text-xl font-bold text-purple-800 mb-4">
+            Mon panier
           </h2>
 
           {panier.length === 0 ? (
-            <p className="text-gray-500 mt-4">
+            <p className="text-gray-500">
               Votre panier est vide.
             </p>
           ) : (
-            <>
-
+            <div className="space-y-4">
               {panier.map((item) => (
                 <div
                   key={item.id}
-                  className="border-b py-4 flex flex-col gap-3"
+                  className="flex items-center justify-between gap-3 border-b pb-3"
                 >
-
-                  <div className="flex justify-between gap-3">
-                    <span className="font-semibold">
+                  <div>
+                    <p className="font-semibold text-gray-800">
                       {item.name}
-                    </span>
-
-                    <span className="font-bold whitespace-nowrap">
-                      {(Number(item.price) * item.quantity).toLocaleString("fr-FR")} FCFA
-                    </span>
+                    </p>
+                    <p className="text-sm text-gray-500">
+                      {Number(item.price).toLocaleString("fr-FR")} FCFA
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-3">
-
                     <button
-                      type="button"
-                      onClick={() => changerQuantite(item.id, -1)}
-                      className="bg-white border rounded-lg px-3 py-1"
+                      onClick={() => diminuerQuantite(item.id)}
+                      className="bg-gray-200 rounded-full w-8 h-8 font-bold"
                     >
-                      −
+                      -
                     </button>
 
-                    <span className="font-bold">
+                    <span className="font-semibold">
                       {item.quantity}
                     </span>
 
                     <button
-                      type="button"
-                      onClick={() => changerQuantite(item.id, 1)}
-                      className="bg-white border rounded-lg px-3 py-1"
+                      onClick={() => ajouterAuPanier(item)}
+                      className="bg-purple-100 text-purple-800 rounded-full w-8 h-8 font-bold"
                     >
                       +
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => retirerDuPanier(item.id)}
-                      className="text-red-600 text-sm ml-auto"
-                    >
-                      Retirer
-                    </button>
-
                   </div>
                 </div>
               ))}
-
-              <div className="flex justify-between mt-5 text-xl font-bold">
-                <span>Total</span>
-
-                <span className="text-orange-600">
-                  {total.toLocaleString("fr-FR")} FCFA
-                </span>
-              </div>
-
-              <form
-                onSubmit={validerCommande}
-                className="mt-6 space-y-4"
-              >
-
-                <h3 className="text-lg font-bold text-gray-800">
-                  Où êtes-vous installés ?
-                </h3>
-
-                <div>
-
-                  <label className="block text-sm font-medium mb-2">
-                    Numéro de table *
-                  </label>
-
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={numeroTable}
-                    onChange={(e) => setNumeroTable(e.target.value)}
-                    placeholder="Exemple : 03"
-                    required
-                    className="w-full border rounded-lg p-3"
-                  />
-
-                  <p className="text-sm text-gray-500 mt-2">
-                    Saisissez le numéro inscrit sur votre table.
-                  </p>
-
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={envoi || panier.length === 0}
-                  className="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-gray-400 text-white font-bold py-3 rounded-lg"
-                >
-                  {envoi
-                    ? "Enregistrement..."
-                    : "Valider ma commande"}
-                </button>
-
-              </form>
-            </>
+            </div>
           )}
 
+          <div className="border-t mt-5 pt-4 flex justify-between items-center">
+            <span className="font-bold text-gray-800">
+              Total
+            </span>
+            <span className="text-xl font-bold text-purple-800">
+              {calculerTotal().toLocaleString("fr-FR")} FCFA
+            </span>
+          </div>
+
+          <div className="mt-5">
+            <label className="block font-semibold text-gray-700 mb-2">
+              Numéro de table
+            </label>
+
+            <input
+              type="text"
+              value={numeroTable}
+              onChange={(e) => setNumeroTable(e.target.value)}
+              placeholder="Exemple : 1"
+              className="w-full border border-gray-300 rounded-xl px-4 py-3 outline-none focus:border-purple-600"
+            />
+          </div>
+
+          {message && (
+            <p className="mt-4 text-sm font-semibold text-purple-800">
+              {message}
+            </p>
+          )}
+
+          <button
+            onClick={validerCommande}
+            disabled={validationEnCours || panier.length === 0}
+            className="w-full mt-5 bg-purple-700 hover:bg-purple-800 disabled:bg-gray-400 text-white font-bold rounded-xl py-3"
+          >
+            {validationEnCours
+              ? "Envoi en cours..."
+              : "Valider ma commande"}
+          </button>
         </section>
       </div>
     </main>
-  );
-}
-
-export default function MenuPublic() {
-  return (
-    <Suspense
-      fallback={
-        <p className="p-10 text-center">
-          Chargement du menu...
-        </p>
-      }
-    >
-      <MenuPublicContent />
-    </Suspense>
   );
 }
