@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -29,7 +29,7 @@ type CartItem = MenuItem & {
   quantity: number;
 };
 
-export default function PublicMenuPage() {
+function PublicMenuContent() {
   const params = useParams();
   const searchParams = useSearchParams();
 
@@ -173,7 +173,6 @@ export default function PublicMenuPage() {
     try {
       let tableValide: RestaurantTable | null = null;
 
-      // Si le client arrive avec un QR code, vérifier cette table.
       if (tableIdFromQR) {
         const { data: tableQR, error: erreurQR } = await supabase
           .from("restaurant_tables")
@@ -196,7 +195,6 @@ export default function PublicMenuPage() {
 
         tableValide = tableQR;
       } else {
-        // Si le client n'arrive pas par QR code, rechercher sa table.
         const { data: tables, error: erreurTables } = await supabase
           .from("restaurant_tables")
           .select("id, table_number, is_active")
@@ -216,6 +214,10 @@ export default function PublicMenuPage() {
             "Cette table n'existe pas ou n'est pas active."
           );
         }
+      }
+
+      if (!tableValide) {
+        throw new Error("Impossible de retrouver cette table.");
       }
 
       // Enregistrer la commande et ses articles de manière sécurisée.
@@ -420,5 +422,21 @@ export default function PublicMenuPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function PublicMenuPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen flex items-center justify-center bg-purple-50">
+          <p className="text-purple-700 font-semibold">
+            Chargement du menu...
+          </p>
+        </main>
+      }
+    >
+      <PublicMenuContent />
+    </Suspense>
   );
 }
